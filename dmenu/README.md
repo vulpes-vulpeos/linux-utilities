@@ -13,9 +13,11 @@ Usage example: ```wmenu_desktop /usr/share/applications ~/.local/share/applicati
 # dmenu-mpd
 wmenu_mpd parses provided mpd.conf for music_directory path. After selection in wmenu it executes:  
 `mpc -q stop -> mpc -q clear -> mpc -q add *selection* -> mpc -q play`. Supports multiple selections with ctrl+return.  
+Also support commands like ```:all``` ```:update``` ```:random``` etc.  
 
 **Dependencies:**  
 - mpc
+- dmenu with xyw and grid patches
 
 **Compiling:**   
 Compile with: ```gcc /path/to/wmenu_mpd.c -o /path/to/wmenu_mpd```  
