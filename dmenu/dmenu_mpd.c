@@ -1,15 +1,22 @@
 #include <dirent.h>
+#include <libgen.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
+#include <sys/random.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
-#define PROMPT "Search: "
-#define COLNUM 8
-#define ROWNUM 5
+#define PROMPT "Search:"
+#define COLNUM 2
+#define ROWNUM 10
+#define POSITION "-z 700 -x 610 -b"
+
+#define COMM_VOLUP "amixer amixer -q set Master 2dB+; pkill -RTMIN+5 dwmblocks"
+#define COMM_VOLDN "amixer amixer -q set Master 2dB-; pkill -RTMIN+5 dwmblocks"
+#define COMM_MUTE  "amixer amixer -q set Master toggle; pkill -RTMIN+5 dwmblocks"
 
 void exec_comm(char *dmenu_comm, char ***sel_dirs, unsigned long *sel_dirs_num){
     // Open dmenu, read and execute selected app
@@ -53,7 +60,7 @@ char* constr_comm(char **dir_list, int *const dir_num, unsigned long *const path
 
     // construct full command
     char *command;
-    asprintf(&command, "echo \"%s\" | dmenu -b -i -g %d -l %d -p \"%s\"", dir_list_str, COLNUM, ROWNUM, PROMPT);
+    asprintf(&command, "echo \"%s\" | dmenu %s -i -g %d -l %d -p \"%s\"", dir_list_str, POSITION, COLNUM, ROWNUM, PROMPT);
     free(dir_list_str);
 
     return command;
@@ -118,10 +125,10 @@ char* get_musdir(char *conf_dir){
     char buffer[1024];
     char *mus_dir = NULL;
     while(fgets(buffer, sizeof(buffer), fptr)) {
-        if (strstr(buffer, "music_directory") != NULL){                                   // check if string contains "music_directory"
-            long beg = strchr(buffer, '"') - buffer;                                      // find first "
-            long end = strrchr(buffer, '"') - buffer;                                     // find last "
-            mus_dir = strndup(buffer+beg+1, end-beg-1);                                   // copy path into mus_dir variable
+        if (strstr(buffer, "music_directory") != NULL){ // check if string contains "music_directory"
+            long beg = strchr(buffer, '"') - buffer;    // find first "
+            long end = strrchr(buffer, '"') - buffer;   // find last "
+            mus_dir = strndup(buffer+beg+1, end-beg-1); // copy path into mus_dir variable
             break;
         };
     };
@@ -133,6 +140,11 @@ char* get_musdir(char *conf_dir){
 int qsort_comp (const void *elem1, const void *elem2) {
     return strcasecmp(*(char**)elem1, *(char**)elem2);
 }
+
+void clear_playlist () {
+    if (fork() == 0) { execlp("mpc", "mpc", "-q", "stop", (char *) NULL); _exit(1); }; wait(NULL);
+    if (fork() == 0) { execlp("mpc", "mpc", "-q", "clear", (char *) NULL); _exit(1); }; wait(NULL);
+};
 
 void usage(){
     puts("[dmenu_mpd] USAGE: dmenu_mpd /path/to/mdp/config\n");
@@ -170,26 +182,45 @@ int main(int argc, char **argv){
     unsigned long sel_dirs_num = 0;
     exec_comm(dmenu_comm, &sel_dirs, &sel_dirs_num);
 
+    // run mpc commands
+    int cleared = 0, play = 0;
+    if (sel_dirs_num > 0) {
+        for (int i = 0; i < sel_dirs_num; ++i){
+            if (sel_dirs[i][0] == ':') {
+                if (strcmp(sel_dirs[i], ":all") == 0) {
+                    clear_playlist(); ++cleared; ++play;
+                    if (fork() == 0) { execlp("mpc", "mpc", "-q", "--wait", "add", "/", (char *) NULL); _exit(1); }; wait(NULL);
+                } else if (strcmp(sel_dirs[i], ":update") == 0) {
+                    if (fork() == 0) { execlp("mpc", "mpc", "-q", "--wait", "update", (char *) NULL); _exit(1); }; wait(NULL);
+                } else if (strcmp(sel_dirs[i], ":random") == 0) {
+                    clear_playlist(); ++cleared; ++play;
+                    int lower_bound = 0, upper_bound = dir_num;
+                    unsigned long rand_num;
+                    getrandom(&rand_num, sizeof(rand_num),0);
+                    rand_num = rand_num % (upper_bound - lower_bound + 1) + lower_bound;
+                    if (fork() == 0) { execlp("mpc", "mpc", "-q", "--wait", "add", &dir_list[rand_num][path_skip], (char *) NULL); _exit(1); }; wait(NULL);
+                } else if (strcmp(sel_dirs[i], ":prev") == 0)  { system("mpc -q prev");
+                } else if (strcmp(sel_dirs[i], ":next") == 0)  { system("mpc -q next");
+                } else if (strcmp(sel_dirs[i], ":togg") == 0)  { system("mpc -q toggle");
+                } else if (strcmp(sel_dirs[i], ":toggle") == 0){ system("mpc -q toggle");
+                } else if (strcmp(sel_dirs[i], ":volup") == 0) { system(COMM_VOLUP);
+                } else if (strcmp(sel_dirs[i], ":voldn") == 0) { system(COMM_VOLDN);
+                } else if (strcmp(sel_dirs[i], ":mute") == 0)  { system(COMM_MUTE); };
+            } else {
+                if (!cleared) { clear_playlist(); ++cleared; ++play; };
+                if (fork() == 0) { execlp("mpc", "mpc", "-q", "--wait", "add", sel_dirs[i], (char *) NULL); _exit(1); }; wait(NULL);
+            };
+        };
+
+        if (play) { if (fork() == 0) { execlp("mpc", "mpc", "-q", "play", (char *) NULL); _exit(1); }; wait(NULL); };
+
+        for (int i = 0; i < sel_dirs_num; ++i){ free(sel_dirs[i]); }; free(sel_dirs);
+    };
+
     free(dmenu_comm);
     free(mus_dir);
     for (int ctr = 0; ctr < dir_num; ++ctr){free(dir_list[ctr]); };
     free(dir_list);
-
-    // run mpc commands
-    if (sel_dirs_num > 0) {
-        if (fork() == 0) { execlp("mpc", "mpc", "-q", "stop", (char *) NULL); _exit(1); };
-        wait(NULL);
-        if (fork() == 0) { execlp("mpc", "mpc", "-q", "clear", (char *) NULL); _exit(1); };
-        wait(NULL);
-        for (int i = 0; i < sel_dirs_num; ++i){
-            if (fork() == 0) { execlp("mpc", "mpc", "-q", "--wait", "add", sel_dirs[i], (char *) NULL); _exit(1); };
-            wait(NULL);
-            free(sel_dirs[i]);
-        };
-        free(sel_dirs);
-        if (fork() == 0) { execlp("mpc", "mpc", "-q", "play", (char *) NULL); _exit(1); };
-        wait(NULL);
-    };
 
     return 0;
 }
